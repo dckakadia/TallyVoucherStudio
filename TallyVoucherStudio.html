@@ -139,18 +139,25 @@
   <!-- ============ STEP 1 : MASTERS ============ -->
   <section id="s1" class="show">
     <div class="card">
-      <h2>Load masters from Tally XML</h2>
-      <div class="hint">Best sources: <b>Chart of Accounts → Ledgers → Alt+E → XML</b> and <b>Chart of Accounts → Stock Items → Alt+E → XML</b>. Also reads Group Summary, Ledger Vouchers, and Transactions exports. Multiple files merge. UTF-16/UTF-8 auto-detected.</div>
-      <div class="dropzone" id="dzMaster">Drop Tally master XML here, or <strong>click to browse</strong>
+      <h2>Load Ledger masters from Tally XML</h2>
+      <div class="hint">Best source: <b>Chart of Accounts → Ledgers → Alt+E → XML</b>. Also reads Group Summary, Ledger Vouchers, and Transactions exports. Multiple files merge. UTF-16/UTF-8 auto-detected. <b>If a Company (SVCURRENTCOMPANY) is already set below and this file is from a different company, you'll be asked to confirm before it merges</b> — stock item and ledger names are NOT shared across Tally companies.</div>
+      <div class="dropzone" id="dzMaster">Drop Ledger master XML here, or <strong>click to browse</strong>
         <input type="file" id="fileMaster" accept=".xml,text/xml" multiple style="display:none"></div>
       <div class="pillbar" id="importStats"></div>
+    </div>
+    <div class="card">
+      <h2>Load Item masters from Tally XML</h2>
+      <div class="hint">Best source: <b>Chart of Accounts → Stock Items → Alt+E → XML</b>. Loading this is what lets Item mapping (below) and invoice review actually <b>verify</b> a stock item name exists in this company before you export — without it, unmapped/wrong item names go through unchecked. Multiple files merge. Same cross-company confirm as Ledger masters, above.</div>
+      <div class="dropzone" id="dzItemMaster">Drop Item master XML here, or <strong>click to browse</strong>
+        <input type="file" id="fileItemMaster" accept=".xml,text/xml" multiple style="display:none"></div>
+      <div class="pillbar" id="itemImportStats"></div>
     </div>
     <div class="card">
       <h2>Company profile <span class="tag">used on purchase invoices</span></h2>
       <div class="hint">Auto-fills from the masters export where possible. Edit for a different company.</div>
       <div class="grid g3">
         <div><label>Company (SVCURRENTCOMPANY)</label><input type="text" id="cfgCompany"></div>
-        <div><label>Company GSTIN</label><input type="text" id="cfgGstin" placeholder="24AAECG3134E1Z5"></div>
+        <div><label>Company GSTIN</label><input type="text" id="cfgGstin" placeholder="24AAECG3134E1Z5 (leave blank if not GST-registered)"></div>
         <div><label>PAN</label><input type="text" id="cfgPan" placeholder="AAECG3134E"></div>
         <div><label>State</label><input type="text" id="cfgState" value="Gujarat"></div>
         <div><label>GST registration name</label><input type="text" id="cfgReg" value="Gujarat Registration"></div>
@@ -158,7 +165,7 @@
         <div><label>Consignee pincode</label><input type="text" id="cfgPin" placeholder="395011"></div>
         <div><label>Buyer address line 1</label><input type="text" id="cfgAddr1" placeholder="Shop No: 15 and 28, Netal-De-Park Society"></div>
         <div><label>Buyer address line 2</label><input type="text" id="cfgAddr2" placeholder="Nr. Sita Nagar Char Rasta,Punagam, Surat"></div>
-        <div><label>Purchase ledger (URP)</label><input type="text" id="cfgPledger" value="Local Purchase@ URP"></div>
+        <div><label>Purchase ledger (URP)</label><input type="text" id="cfgPledger" placeholder="e.g. Purchase A/c — company-specific, no default"></div>
         <div><label>Godown</label><input type="text" id="cfgGodown" value="Main Location"></div>
         <div><label>Batch</label><input type="text" id="cfgBatch" value="Primary Batch"></div>
       </div>
@@ -177,6 +184,18 @@
       <div class="listbox"><table>
         <thead><tr><th style="width:42%">Ledger name</th><th>Parent group</th><th style="width:16%">GSTIN</th><th style="width:38px"></th></tr></thead>
         <tbody id="ledgerRows"><tr><td colspan="4" class="empty">Nothing loaded yet</td></tr></tbody>
+      </table></div>
+    </div>
+    <div class="card">
+      <h2>Loaded stock items</h2>
+      <div class="hint">This list is what Item mapping / Invoice review checks a stock item name against before letting it through — empty here means item names go through <b>unverified</b>.</div>
+      <div class="searchrow">
+        <input type="text" id="itemSearch" placeholder="Search stock items…" oninput="renderItemList()">
+        <button class="ghost" onclick="addManualItem()">+ Add item</button>
+      </div>
+      <div class="listbox"><table>
+        <thead><tr><th style="width:52%">Stock item name</th><th>Unit</th><th style="width:16%">HSN</th><th style="width:38px"></th></tr></thead>
+        <tbody id="itemRows"><tr><td colspan="4" class="empty">Nothing loaded yet</td></tr></tbody>
       </table></div>
       <div class="footrow"><button onclick="goStep(2)" id="toStep2" disabled>Continue →</button></div>
     </div>
@@ -422,31 +441,19 @@ const state = {
   ledgers:new Map(), stockItems:new Map(), // stockItems: tallyName -> {unit,hsn}
   groups:new Set(['Sundry Debtors','Sundry Creditors','Sundry Creditors(URP)','Bank Accounts','Cash-in-Hand','Indirect Expenses','Indirect Incomes','Direct Expenses','Direct Incomes','Sales Accounts','Purchase Accounts','Duties & Taxes','Loans (Liability)','Capital Account','Suspense A/c','Current Assets','Current Liabilities']),
   rules:[], partyMap:{}, // reportName -> tallyName
-  itemMap:{  // reportName -> {tally, unit, kgPerUnit(null for count units)}
-    'Rubber Scrap Radial':{tally:'Rubber Scrap(Redial Tyres)',unit:'ton',kgPerUnit:1000},
-    'Rubber Flaps Scrap':{tally:'Rubber Flap Scrap',unit:'ton',kgPerUnit:1000},
-    'Rubber Scrap SW':{tally:'Rubber Scrap(Sidewall Rings)',unit:'ton',kgPerUnit:1000},
-    'Truck Tyre Scrap Size: 10.00X20':{tally:'10.00-20 Tyre Scrap Nylon/Redial',unit:'NOS',kgPerUnit:null},
-    'Rubber Dust':{tally:'Rubber Dust',unit:'ton',kgPerUnit:1000},
-    'Rubber Scrap Patta':{tally:'Rubber Scrap(Nylon Tyre Tread)',unit:'ton',kgPerUnit:1000},
-  },
-  review:[], pBills:[], iInvoices:[], batch:[], editingIndex:-1, createMasters:new Map(),
+  // itemMap: reportName -> {tally, unit, kgPerUnit(null for count units)}. Deliberately empty —
+  // stock item names are NOT shared across Tally companies (confirmed the hard way: names borrowed
+  // from one company's masters were rejected as "Referenced master is missing" when imported into
+  // a different company). Load a company's own profile (step 1) to populate this per-company.
+  itemMap:{},
+  review:[], pBills:[], pGateErrs:[], iInvoices:[], batch:[], editingIndex:-1, createMasters:new Map(),
   partyAddresses:new Map(), // ledger/party name -> address line array, captured off invoices so a newly-created supplier ledger (and the purchase voucher itself) isn't left with a blank address
   partyGstins:new Map(), // ledger/party name -> GSTIN, captured off invoices so a newly-created supplier ledger gets its own real state (see ledgerMasterXML()) instead of defaulting to the company's
   // Rate-wise purchase ledger selection for the PDF invoice pipeline: keyed by [local|interstate][gstRate% as string]
   // -> exact Tally ledger name. Distinct from cfgPledger, which stays the single ledger for unregistered (URP) suppliers.
-  purchaseLedgerMap:{
-    local:{'18':'Local Purchase @ 18%','5':'Local Purchase@ 5%'},
-    interstate:{'18':'Interstate Purchase @ 18%','5':'Interstate Purchase@ 5%'}
-  }
+  // Deliberately empty by default — ledger names are company-specific, same reasoning as itemMap above.
+  purchaseLedgerMap:{local:{},interstate:{}}
 };
-state.partyMap={'SOLANKI MANJU PRAKASHBHAI':'SOLANKI MANJU PRAKASH','VIKRAM BATUKBHAI SOLANKI':'VIKRAMBHAI BATUKBHAI SOLANKI','AAMIR PATHAN':'AAMIRKHAN FIROZKHAN PATHAN'};
-// Default stock item seed — lets the Item mapping / Invoice Review picker resolve these immediately
-// even before a Stock Items master XML is loaded (step 1). If a real master IS loaded later,
-// parseMasters() just overwrites these entries with the master's own unit/HSN — no conflict.
-state.stockItems.set('Rubber Scrap',{unit:'ton',hsn:''});
-state.stockItems.set('Rubber Scrap(Butyl Tubes)',{unit:'ton',hsn:''});
-state.stockItems.set('Iron Chips(MS-Chips 1-4 mm)',{unit:'ton',hsn:''});
 const SUSPENSE='Suspense A/c';
 const HSN_FIX={'4004000':'40040000'};
 function normalizeItemKey(name){return String(name||'').toLowerCase().replace(/[^a-z0-9]/g,'');}
@@ -589,10 +596,26 @@ function findLedgerCI(name){
   for(const n of state.ledgers.keys()){if(n.trim().toLowerCase()===key)return n;}
   return null;
 }
+// Guards against merging a DIFFERENT Tally company's masters into the current session — stock
+// item and ledger names are NOT shared across companies (confirmed the hard way: a name borrowed
+// from one company was rejected on import into another as "Referenced master is missing"). Reads
+// the file's own <SVCURRENTCOMPANY> and, if a company is already set on the profile and doesn't
+// match, asks for confirmation before letting the caller proceed. Returns true if it's safe to load.
+function companyGuard(xmlText,fileName){
+  const comp=(xmlText.match(/<SVCURRENTCOMPANY[^>]*>([\s\S]*?)<\/SVCURRENTCOMPANY>/i)||[])[1];
+  const fileCompany=comp?decodeEnt(comp.trim()):'';
+  const current=$('cfgCompany').value.trim();
+  if(fileCompany&&current&&fileCompany.toLowerCase()!==current.toLowerCase()){
+    return confirm(`"${fileName}" is from company "${fileCompany}", but your profile is set to "${current}".\n\nLoading it will merge that company's masters into this session — stock item / ledger names are NOT shared across companies.\n\nLoad anyway?`);
+  }
+  return true;
+}
 async function handleMasterFiles(files){
   let total=0;const chips=[];
   for(const f of files){
-    try{const t=await readAsText(f);const a=parseMasters(t);total+=a;
+    try{const t=await readAsText(f);
+      if(!companyGuard(t,f.name)){chips.push(`<span class="pill">⚠ skipped ${esc(f.name)} (company mismatch)</span>`);continue;}
+      const a=parseMasters(t);total+=a;
       chips.push(`<span class="pill"><b>${esc(f.name)}</b> — ${a} ledgers${state.stockItems.size?', '+state.stockItems.size+' items total':''}</span>`);
     }catch(e){toast(e.message,true);}
   }
@@ -611,6 +634,7 @@ function refreshLedgerUI(){
   $('sessionInfo').textContent=state.ledgers.size?state.ledgers.size+' ledgers'+(state.stockItems.size?' · '+state.stockItems.size+' items':''):'No masters loaded';
   $('toStep2').disabled=state.ledgers.size===0;
   renderLedgerList();
+  renderItemList();
 }
 function renderLedgerList(){
   const q=($('ledgerSearch').value||'').toLowerCase();
@@ -624,6 +648,34 @@ function addManualLedger(){
   const p=prompt('Parent group (optional):')||'';
   if(upsertLedger(n,p)){refreshLedgerUI();toast('Added');}else toast('Already exists',true);
 }
+async function handleItemMasterFiles(files){
+  let total=0;const chips=[];
+  for(const f of files){
+    try{const t=await readAsText(f);
+      if(!companyGuard(t,f.name)){chips.push(`<span class="pill">⚠ skipped ${esc(f.name)} (company mismatch)</span>`);continue;}
+      const before=state.stockItems.size;
+      parseMasters(t); // same parser as Ledger masters — harmless if the file also has LEDGER blocks
+      const added=state.stockItems.size-before;total+=added;
+      chips.push(`<span class="pill"><b>${esc(f.name)}</b> — ${added} items</span>`);
+    }catch(e){toast(e.message,true);}
+  }
+  $('itemImportStats').innerHTML=chips.join('');
+  refreshLedgerUI();
+  toast(total?total+' stock items added ('+state.stockItems.size+' total)':'No new stock items found',!total);
+}
+function renderItemList(){
+  const q=($('itemSearch').value||'').toLowerCase();
+  const rows=[...state.stockItems.entries()].filter(([n])=>n.toLowerCase().includes(q)).sort((a,b)=>a[0].localeCompare(b[0])).slice(0,400)
+    .map(([n,v])=>`<tr><td>${esc(n)}</td><td class="parent">${esc(v.unit||'—')}</td><td class="parent">${esc(v.hsn||'—')}</td>
+      <td><button class="quiet" style="padding:2px 8px" onclick="state.stockItems.delete('${esc(n).replace(/'/g,"\\'")}');renderItemList()">✕</button></td></tr>`);
+  $('itemRows').innerHTML=rows.length?rows.join(''):'<tr><td colspan="4" class="empty">'+(state.stockItems.size?'No match':'Nothing loaded yet')+'</td></tr>';
+}
+function addManualItem(){
+  const n=prompt('Stock item name (exact Tally spelling):');if(!n||!n.trim())return;
+  if(state.stockItems.has(n.trim())){toast('Already exists',true);return;}
+  const u=prompt('Base unit (e.g. ton, Kg, NOS):')||'';
+  state.stockItems.set(n.trim(),{unit:u.trim(),hsn:''});renderItemList();toast('Added');
+}
 function wireDrop(dzId,inputId,handler){
   const dz=$(dzId),inp=$(inputId);
   dz.onclick=()=>inp.click();
@@ -633,6 +685,7 @@ function wireDrop(dzId,inputId,handler){
   dz.ondrop=e=>{e.preventDefault();dz.classList.remove('drag');handler([...e.dataTransfer.files]);};
 }
 wireDrop('dzMaster','fileMaster',handleMasterFiles);
+wireDrop('dzItemMaster','fileItemMaster',handleItemMasterFiles);
 
 /* profile save/load: company config + itemMap + partyMap + rules */
 function saveProfile(){
@@ -1860,10 +1913,10 @@ const GST_STATE_NAMES={
 };
 function gstinStateName(gstin){return GST_STATE_NAMES[gstinStateCode(gstin)]||'';}
 // 'urp' = supplier has no captured GSTIN (unregistered dealer — keeps using the single cfgPledger
-// URP ledger, unchanged). Otherwise 'local'/'interstate' by comparing state codes. If the company's
-// own GSTIN isn't filled in yet (step 1), default to 'local' for the live preview only — the hard
-// gate in buildInvoiceVouchers() already blocks export until company GSTIN is set, so this default
-// never reaches the XML.
+// URP ledger, unchanged). Otherwise 'local'/'interstate' by comparing state codes. Only called when
+// the COMPANY itself has a GSTIN (see the c.gstin?...:'urp' short-circuit at the call site) — a
+// company with no GSTIN of its own can't claim input credit either way, so every purchase is
+// forced down this same single-ledger, no-tax-split path regardless of the supplier's own status.
 function purchaseTaxType(supplierGstin,companyGstin){
   const s=gstinStateCode(supplierGstin);
   if(!s)return'urp';
@@ -1873,7 +1926,11 @@ function purchaseTaxType(supplierGstin,companyGstin){
 function iResolve(inv){
   const problems=[];
   const c=cfg();
-  const taxType=purchaseTaxType(inv.gstin,c.gstin);
+  // A company with no GSTIN of its own can't claim input credit no matter who the supplier is —
+  // force every purchase down the single-ledger, no-tax-split 'urp' path (same one already used
+  // for genuinely unregistered suppliers) instead of calling purchaseTaxType(), which compares
+  // state codes assuming the company IS registered.
+  const taxType=c.gstin?purchaseTaxType(inv.gstin,c.gstin):'urp';
   const partyRaw=state.partyMap[inv.party]||state.partyMap[inv.gstin]||inv.party||inv.gstin||'Unknown Supplier';
   // Prefer an exact (case/whitespace-insensitive) name match; if the printed name doesn't line
   // up textually (extra/missing spaces from OCR or PDF extraction — e.g. "SK TYRES" vs the
@@ -1899,6 +1956,12 @@ function iResolve(inv){
     // slash) in the exported XML — verified in a real Tally import failure. Flag it instead of
     // silently exporting it; fix the unit in the Item mapping table above.
     if(!m.unit)problems.push('item "'+l.name+'" mapped to "'+m.tally+'" but has no unit set — fix it in Item mapping above');
+    // Same cross-company guard as pResolve() (Vyapar/URP path) — a mapped Tally name that was never
+    // checked against THIS company's real Stock Item masters is exactly how a name borrowed from a
+    // different company (e.g. "Rubber Scrap(Redial Tyres)" vs the real "Rubber Scrap (Redial)")
+    // sailed through as a silent ✓ before. See that function for the full story.
+    if(!state.stockItems.size)problems.push(`item "${m.tally}" unverified — no Stock Item masters loaded (step 1)`);
+    else if(!state.stockItems.has(m.tally))problems.push(`item "${m.tally}" not found in loaded stock item masters — check spelling/company`);
     let qtyStr,rateStr,qtyNum,rateNum;
     if(m.kgPerUnit){
       qtyNum=+(l.qty/m.kgPerUnit).toFixed(3);
@@ -1945,7 +2008,10 @@ function iResolve(inv){
       // rate, not by a rounding error. Detect that pattern FIRST and keep the extracted
       // pre-tax rate as-is: solving exactRate=amount/qty below would silently swap in the
       // tax-inclusive rate, and CGST/SGST then get computed a second time on top of it —
-      // verified against a real import where this inflated every total by exactly +GST%.
+      // verified against a real import where this inflated every total by exactly +GST%. This
+      // detection is about interpreting the SOURCE data (was the printed figure pre- or post-tax?)
+      // and is unaffected by whether our own company is GST-registered — that only changes what
+      // happens to the settled pre-tax rate afterward (see the gross-up step below).
       const gstInclusiveAmount=l.gstRate!=null?recomputed*(1+l.gstRate/100):null;
       const grossTolerance=Math.max(1,l.amount*0.002);
       if(gstInclusiveAmount!=null&&Math.abs(gstInclusiveAmount-l.amount)<=grossTolerance){
@@ -2019,6 +2085,23 @@ function iResolve(inv){
         taxGroups.push({rate,taxable,cgst:0,sgst:0,igst:+(taxable*rate/100).toFixed(2)});
       }
     }
+  }else if(!c.gstin){
+    // A company with no GSTIN can't claim input credit, so the tax the (possibly GST-registered)
+    // supplier charged isn't split onto CGST/SGST/IGST duty ledgers — it's simply part of what we
+    // paid. Add ONE precise ledger line for it here (computed directly from the exact taxable
+    // total per rate, not derived via qty×rate) rather than inflating each item's per-unit RATE:
+    // Tally derives an inventory line's booked amount from qty×RATE (not our <AMOUNT> tag — see
+    // the computedTotal comment in buildInvoiceVouchers()), and a rate rounded to 2 decimals times
+    // a large quantity can drift the total by tens of rupees — this keeps the item lines exactly
+    // as reconciled above and adds the tax as its own exact-rupee entry instead.
+    const byRate=new Map();
+    for(const it of items){
+      if(it.gstRate==null||it.computedAmount==null)continue;
+      byRate.set(it.gstRate,(byRate.get(it.gstRate)||0)+it.computedAmount);
+    }
+    let pledgerTax=0;
+    for(const [rate,taxable] of byRate)pledgerTax+=taxable*rate/100;
+    if(pledgerTax)taxGroups.push({rate:null,taxable:0,cgst:0,sgst:0,igst:0,pledgerTax:+pledgerTax.toFixed(2)});
   }
   return{party,items,problems,taxType,taxGroups};
 }
@@ -2036,6 +2119,14 @@ function guessKgPerUnit(reportUnit,tallyUnit){
 // Called from the Invoice Review item dropdown: creates/updates the Item mapping row for this
 // report name so it resolves immediately (here and on every future invoice using the same report
 // item name), instead of requiring a trip up to the Item mapping table above.
+// A dedicated Stock Items master export (state.stockItems) may never have been loaded — but the
+// Item mapping table above almost always already has real Tally stock item names in its "tally"
+// column (default entries, or ones the user added). Union both sources so the picker is populated
+// either way instead of dead-ending with "no stock-item masters loaded". Shared by both the
+// PDF-invoice review table (renderInvoiceReview) and the Vyapar/URP review table (renderPReview).
+function knownStockNames(){
+  return[...new Set([...state.stockItems.keys(),...Object.values(state.itemMap).map(v=>v&&v.tally).filter(Boolean)])].sort();
+}
 function mapItemFromReview(i,j,tallyName){
   const l=state.iInvoices[i].items[j];
   if(!tallyName){delete state.itemMap[l.name];}
@@ -2053,11 +2144,25 @@ function mapItemFromReview(i,j,tallyName){
   renderItemMap();
   renderInvoiceReview();
 }
+// Same manual-mapping fix as mapItemFromReview(), for the Vyapar/URP purchase-report review table
+// (renderPReview) — a report-name item that came back unmapped, or mapped to a name not found in
+// the loaded Stock Item masters, can be fixed right here instead of only in Item mapping above.
+function mapPItemFromReview(i,j,tallyName){
+  const l=state.pBills[i].items[j];
+  if(!tallyName){delete state.itemMap[l.name];}
+  else{
+    const known=state.stockItems.get(tallyName)||Object.values(state.itemMap).find(v=>v&&v.tally===tallyName);
+    const unit=(known&&known.unit)||'';
+    state.itemMap[l.name]={tally:tallyName,unit,kgPerUnit:guessKgPerUnit(l.unit,unit)};
+  }
+  renderItemMap();
+  renderPReview();
+}
 // Live pre-check, mirroring what buildInvoiceVouchers() actually does at export time: Tally
 // computes each item's amount from qty×rate (computedAmount), not our raw parsed amount, so that
 // — not l.amount — is what predicts whether the exported voucher will balance.
 function sumTaxGroups(taxGroups){
-  return(taxGroups||[]).reduce((s,g)=>s+g.cgst+g.sgst+g.igst,0);
+  return(taxGroups||[]).reduce((s,g)=>s+g.cgst+g.sgst+g.igst+(g.pledgerTax||0),0);
 }
 function previewInvoiceMismatch(inv,r){
   const itemsTotal=r.items.reduce((s,l)=>s+(parseFloat(l.computedAmount!=null?l.computedAmount:l.amount)||0),0);
@@ -2087,11 +2192,7 @@ function renderInvoiceReview(){
   html+=invs.length?'<div class="okbox">✓ '+invs.length+' invoice'+(invs.length>1?'s':'')+' detected.</div>':'<div class="warnbox">No invoice rows detected.</div>';
   html+=scanFailuresHtml();
   g.innerHTML=html;
-  // A dedicated Stock Items master export (state.stockItems) may never have been loaded — but
-  // the Item mapping table above almost always already has real Tally stock item names in its
-  // "tally" column (default entries, or ones the user added). Union both sources so the picker
-  // is populated either way instead of dead-ending with "no stock-item masters loaded".
-  const stockNames=[...new Set([...state.stockItems.keys(),...Object.values(state.itemMap).map(v=>v&&v.tally).filter(Boolean)])].sort();
+  const stockNames=knownStockNames();
   const tb=$('iRows');tb.innerHTML='';
   invs.forEach((inv,i)=>{const r=iResolve(inv);
     const tr=document.createElement('tr');tr.className=r.problems.length?'warnrow':'okrow';
@@ -2136,7 +2237,7 @@ function renderInvoiceReview(){
       }).join('')}</td>
       <td class="num">${fmt(inv.total||inv.taxable||0)}
         <div class="txt-desc" style="max-width:none;white-space:normal;padding:2px 0 0;text-align:right" title="Rate-wise taxable + tax, computed from each item's own GST rate — Local uses CGST+SGST, Interstate uses IGST, decided from GSTIN state codes">
-          <b>${r.taxType==='urp'?'Unregistered (URP)':r.taxType==='interstate'?'Interstate':'Local'}</b>${r.taxGroups.length?': '+r.taxGroups.map(g=>'@'+g.rate+'% Taxable '+fmt(g.taxable)+(g.igst?' IGST '+fmt(g.igst):' CGST '+fmt(g.cgst)+' SGST '+fmt(g.sgst))).join(' + '):''}${inv.roundOff?' + RO '+fmt(inv.roundOff):''}
+          <b>${r.taxType==='urp'?(cfg().gstin?'Unregistered (URP)':'No company GSTIN'):r.taxType==='interstate'?'Interstate':'Local'}</b>${r.taxGroups.length?': '+r.taxGroups.map(g=>g.pledgerTax?'Tax (booked into purchase ledger) '+fmt(g.pledgerTax):'@'+g.rate+'% Taxable '+fmt(g.taxable)+(g.igst?' IGST '+fmt(g.igst):' CGST '+fmt(g.cgst)+' SGST '+fmt(g.sgst))).join(' + '):''}${inv.roundOff?' + RO '+fmt(inv.roundOff):''}
         </div></td>
       <td class="num">${r.problems.length?`<span class="conf lo" title="${esc(r.problems.join('; '))}">⚠ ${r.problems.length}</span>`:'<span class="conf hi">OK</span>'}
         ${mismatch!=null?(Math.abs(mismatch)>10
@@ -2163,8 +2264,8 @@ function iClear(){state.iInvoices=[];scanFailedFiles=[];$('iReviewCard').style.d
 
 function buildInvoiceVouchers(){
   const c=cfg();
-  for(const [k,label] of [['company','Company'],['gstin','GSTIN'],['pan','PAN'],['consignee','Consignee name'],['pledger','Purchase ledger'],['godown','Godown'],['batch','Batch']])
-    if(!c[k]){goStep(1);return toast(label+' missing in company profile (step 1)',true);}  
+  for(const [k,label] of [['company','Company'],['pan','PAN'],['consignee','Consignee name'],['pledger','Purchase ledger'],['godown','Godown'],['batch','Batch']])
+    if(!c[k]){goStep(1);return toast(label+' missing in company profile (step 1)',true);}
   const sel=(state.iInvoices||[]).filter(inv=>inv.include);
   if(!sel.length)return toast('No invoices selected',true);
   const hard=[];const softParties=new Set();
@@ -2291,8 +2392,16 @@ function pResolve(b){
     // unit math re-check in Tally units
     const qv=parseFloat(qtyStr),rv=parseFloat(rateStr);
     if(Math.abs(qv*rv-l.amount)>0.01)problems.push('unit math fails for "'+l.name+'"');
-    // verify against stock item masters when available
-    if(state.stockItems.size&&state.stockItems.has(m.tally)){
+    // Verify the mapped Tally item name actually exists in THIS company's masters. Previously this
+    // only checked unit mismatch when the name WAS found and said nothing at all when it wasn't —
+    // which is exactly how a stock item name borrowed from a different Tally company (e.g. "Rubber
+    // Scrap(Redial Tyres)" vs the real "Rubber Scrap (Redial)") sailed through as a silent ✓ instead
+    // of being caught before export. Now: no masters loaded → explicit "unverified" (hard-blocks
+    // export, forcing Step 1's Item masters load first); masters loaded but name absent → explicit
+    // "not found"; masters loaded and name present → the existing unit-mismatch check.
+    if(!state.stockItems.size)problems.push(`item "${m.tally}" unverified — no Stock Item masters loaded (step 1)`);
+    else if(!state.stockItems.has(m.tally))problems.push(`item "${m.tally}" not found in loaded stock item masters — check spelling/company`);
+    else{
       const su=state.stockItems.get(m.tally).unit;
       if(su&&su.toLowerCase()!==m.unit.toLowerCase())problems.push(`item "${m.tally}" unit is ${su} in Tally, mapping says ${m.unit}`);
     }
@@ -2302,12 +2411,18 @@ function pResolve(b){
 }
 
 function renderPReview(gateErrs){
+  // mapPItemFromReview() re-renders after fixing a single item and doesn't have the original
+  // parseVyapar() gate results to hand — remember the last set so a re-render doesn't blank the
+  // gate banner. Item mapping never changes the arithmetic gates (qty×rate/amount sums), so the
+  // remembered set stays valid across a mapping fix.
+  if(gateErrs)state.pGateErrs=gateErrs; else gateErrs=state.pGateErrs||[];
   const g=$('pGates');
   let html='';
   if(gateErrs.length)html+=`<div class="warnbox"><b>⚠ ${gateErrs.length} gate failure${gateErrs.length>1?'s':''} — fix the source data before generating:</b><br>${gateErrs.slice(0,15).map(esc).join('<br>')}${gateErrs.length>15?'<br>…':''}</div>`;
   else html+=`<div class="okbox">✓ Arithmetic gates passed — every line qty×rate = amount and item sums = bill totals, to the paisa.</div>`;
   g.innerHTML=html;
   $('pBuildBtn').disabled=gateErrs.length>0;
+  const stockNames=knownStockNames();
   const tb=$('pRows');tb.innerHTML='';
   state.pBills.forEach((b,i)=>{
     const r=pResolve(b);
@@ -2317,7 +2432,23 @@ function renderPReview(gateErrs){
       <td style="text-align:center"><input type="checkbox" ${b.include?'checked':''} onchange="state.pBills[${i}].include=this.checked;pSum()"></td>
       <td class="num">${esc(b.no)}</td><td class="num">${esc(b.date)}</td>
       <td style="padding:6px 8px">${esc(r.party)}</td>
-      <td style="padding:6px 8px;font-size:12px">${r.items.map(l=>esc(l.tally)+' · '+esc(l.qtyStr)+' @ '+esc(l.rateStr)).join('<br>')}</td>
+      <td style="padding:6px 8px;font-size:12px">${b.items.map((l,j)=>{
+        const rl=r.items[j]||{};
+        const mapped=resolveItemMap(l.name);
+        // Direct "map it manually" fix for an unmapped (or wrongly/unverified-mapped) item —
+        // picking from the dropdown, or typing an exact name Tally uses, writes an Item mapping
+        // row immediately (both here and for every future bill using this report name).
+        const itemPicker=(stockNames.length?`<select style="width:160px" title="Tally stock item this report name maps to" onchange="mapPItemFromReview(${i},${j},this.value)">
+              <option value="">${mapped&&mapped.tally?'— unmap —':'— pick Tally stock item —'}</option>
+              ${stockNames.map(sn=>`<option value="${esc(sn)}" ${mapped&&mapped.tally===sn?'selected':''}>${esc(sn)}</option>`).join('')}
+            </select>`:'')
+          +`<input type="text" placeholder="or type exact Tally item name…" style="width:150px" title="Type the exact Tally stock item name if it's not in the dropdown" onchange="if(this.value.trim()){mapPItemFromReview(${i},${j},this.value.trim());this.value='';}">`;
+        return`<div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-bottom:4px;padding-bottom:4px;border-bottom:1px dashed var(--line)">
+          <span title="Report item name">${esc(l.name)}</span>
+          ${itemPicker}
+          <span style="color:var(--ink-soft)">→ ${esc(rl.tally||'?')} ${esc(rl.qtyStr||'')} @ ${esc(rl.rateStr||'')}</span>
+        </div>`;
+      }).join('')}</td>
       <td class="num">${fmt(b.total)}</td>
       <td style="text-align:center">${r.problems.length?`<span class="conf lo" title="${esc(r.problems.join('; '))}">⚠ ${r.problems.length}</span>`:'<span class="conf hi">OK</span>'}</td>`;
     tb.appendChild(tr);
@@ -2332,11 +2463,27 @@ function pSum(){
   $('pGrand').textContent=fmt(sel.reduce((s,b)=>s+b.total,0));
 }
 function pToggleAll(v){state.pBills.forEach(b=>b.include=v);renderPReview([]);}
-function pClear(){state.pBills=[];$('pReviewCard').style.display='none';}
+function pClear(){state.pBills=[];state.pGateErrs=[];$('pReviewCard').style.display='none';}
+
+async function handlePinv(file){
+  if(!file)return;
+  try{
+    pprog('Loading spreadsheet engine…');await loadLib('xlsx');
+    pprog('Reading '+file.name+'…');
+    const wb=XLSX.read(await readAsBuffer(file),{type:'array',cellDates:false});
+    const names=wb.SheetNames;
+    const findSheet=needle=>names.find(n=>n.toLowerCase().includes(needle));
+    const rpName=findSheet('report')||names[0], itName=findSheet('item')||names[1];
+    if(!rpName||!itName||rpName===itName)return toast('Could not find two sheets ("Purchase Report" + "Purchase Items") in this file',true);
+    const grid=n=>XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:false,defval:''});
+    parseVyapar(grid(rpName),grid(itName));
+  }catch(e){toast(e.message,true);console.error(e);}
+  finally{pprog();}
+}
 
 function buildPurchaseVouchers(){
   const c=cfg();
-  for(const [k,label] of [['company','Company'],['gstin','GSTIN'],['pan','PAN'],['consignee','Consignee name'],['pledger','Purchase ledger'],['godown','Godown'],['batch','Batch']])
+  for(const [k,label] of [['company','Company'],['pan','PAN'],['consignee','Consignee name'],['pledger','Purchase ledger'],['godown','Godown'],['batch','Batch']])
     if(!c[k]){goStep(1);return toast(label+' missing in company profile (step 1)',true);}
   const sel=state.pBills.filter(b=>b.include);
   if(!sel.length)return toast('No bills selected',true);
@@ -2802,6 +2949,11 @@ function pinvVoucherXML(v){
 ${partyAddr.map(a=>'       <ADDRESS>'+esc(a)+'</ADDRESS>').join('\n')}
       </ADDRESS.LIST>
 `:'';
+  // GSTREGISTRATION/VCHSTATUSTAXUNIT (below) reference a "Tax Unit" master by the name in c.reg —
+  // that master only exists in Tally when the company is actually GST-registered. Emitting it for
+  // a company with no GSTIN produced a real "Referenced master is missing: TaxUnit" import
+  // exception; confirmed by omission from a real, already-working export for this same
+  // (unregistered) company, which has neither tag. Both are gated on c.gstin below.
   return`    <TALLYMESSAGE xmlns:UDF="TallyUDF">
      <VOUCHER VCHTYPE="Purchase" ACTION="Create" OBJVIEW="Invoice Voucher View">
 ${addressBlock}      <BASICBUYERADDRESS.LIST TYPE="String">
@@ -2822,12 +2974,11 @@ ${addressBlock}      <BASICBUYERADDRESS.LIST TYPE="String">
       <VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME>
       <PARTYNAME>${p}</PARTYNAME>
       <PARTYGSTIN>${esc(v.gstin||'')}</PARTYGSTIN>
-      <GSTREGISTRATION TAXTYPE="GST" TAXREGISTRATION="${esc(c.gstin)}">${esc(c.reg)}</GSTREGISTRATION>
-      <CMPGSTIN>${esc(c.gstin)}</CMPGSTIN>
+${c.gstin?`      <GSTREGISTRATION TAXTYPE="GST" TAXREGISTRATION="${esc(c.gstin)}">${esc(c.reg)}</GSTREGISTRATION>\n`:''}      <CMPGSTIN>${esc(c.gstin)}</CMPGSTIN>
       <PARTYLEDGERNAME>${p}</PARTYLEDGERNAME>
       <VOUCHERNUMBER>${esc(v.num)}</VOUCHERNUMBER>
       <BASICBUYERNAME>${esc(c.company)}</BASICBUYERNAME>
-      <CMPGSTREGISTRATIONTYPE>Regular</CMPGSTREGISTRATIONTYPE>
+      <CMPGSTREGISTRATIONTYPE>${c.gstin?'Regular':'Unregistered/Consumer'}</CMPGSTREGISTRATIONTYPE>
       <REFERENCE>${esc(v.num)}</REFERENCE>
       <PARTYMAILINGNAME>${p}</PARTYMAILINGNAME>
       <CONSIGNEEGSTIN>${esc(c.gstin)}</CONSIGNEEGSTIN>
@@ -2844,8 +2995,7 @@ ${addressBlock}      <BASICBUYERADDRESS.LIST TYPE="String">
       <PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW>
       <VCHSTATUSTAXADJUSTMENT>Default</VCHSTATUSTAXADJUSTMENT>
       <VCHSTATUSVOUCHERTYPE>Purchase</VCHSTATUSVOUCHERTYPE>
-      <VCHSTATUSTAXUNIT>${esc(c.reg)}</VCHSTATUSTAXUNIT>
-      <VCHGSTCLASS>&#4; Not Applicable</VCHGSTCLASS>
+${c.gstin?`      <VCHSTATUSTAXUNIT>${esc(c.reg)}</VCHSTATUSTAXUNIT>\n`:''}      <VCHGSTCLASS>&#4; Not Applicable</VCHGSTCLASS>
       <CONSIGNEEPINNUMBER>${esc(c.pan)}</CONSIGNEEPINNUMBER>
       <VCHENTRYMODE>Item Invoice</VCHENTRYMODE>
       <DIFFACTUALQTY>No</DIFFACTUALQTY>
@@ -2884,7 +3034,7 @@ ${addressBlock}      <BASICBUYERADDRESS.LIST TYPE="String">
       <IGNOREGSTCONFLICTINMIG>No</IGNOREGSTCONFLICTINMIG>
       <ISOPBALTRANSACTION>No</ISOPBALTRANSACTION>
       <IGNOREGSTFORMATVALIDATION>No</IGNOREGSTFORMATVALIDATION>
-      <ISELIGIBLEFORITC>Yes</ISELIGIBLEFORITC>
+      <ISELIGIBLEFORITC>${c.gstin?'Yes':'No'}</ISELIGIBLEFORITC>
       <IGNOREGSTOPTIONALUNCERTAIN>No</IGNOREGSTOPTIONALUNCERTAIN>
       <ISGSTREFUND>No</ISGSTREFUND>
       <ISEWAYBILLEXCLUDED>No</ISEWAYBILLEXCLUDED>
@@ -2967,6 +3117,7 @@ ${v.items.map(l=>pinvItemXML(l,c)).join('')}      <CONTRITRANS.LIST>      </CONT
        <TAXTYPEALLOCATIONS.LIST>       </TAXTYPEALLOCATIONS.LIST>
       </LEDGERENTRIES.LIST>
 ${(v.taxGroups||[]).map(g=>{
+   if(g.pledgerTax)return pinvTaxEntryXML(c.pledger, -Math.abs(g.pledgerTax), null);
    const half=g.rate/2;
    return(g.cgst?pinvTaxEntryXML('Input CGST@ '+half.toFixed(2)+'%', -Math.abs(g.cgst), half):'')
         +(g.sgst?pinvTaxEntryXML('Input SGST@ '+half.toFixed(2)+'%', -Math.abs(g.sgst), half):'')
