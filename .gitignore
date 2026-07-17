@@ -1,0 +1,12 @@
+# Real company data — masters, invoices, exports (never commit these)
+GREENWAVE/
+GTPL-GST/
+*.xml
+
+# Contains real GSTINs/PANs/bank details extracted from actual supplier invoices
+sample_invoice_text.txt
+
+# OS / editor cruft
+Thumbs.db
+desktop.ini
+.vscode/
